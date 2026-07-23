@@ -86,6 +86,11 @@
   .ericka-card .role{font-size:12px;color:var(--muted);margin:0 0 4px}
   .ericka-card .blurb{font-size:12.5px;color:#55606b;margin:0 0 14px}
   .ericka-btns{display:flex;flex-direction:column;gap:9px}
+  .ask-status{display:none;margin:10px 0 0;padding:9px 11px;border-radius:9px;font-size:12.5px;line-height:1.45;text-align:left}
+  .ask-status.sending{background:#eef3ff;color:#3a4a6b}
+  .ask-status.ok{background:#e8f7ee;color:#1f7a44}
+  .ask-status.err{background:#fdecec;color:#a3372f}
+  .ask-status a{color:inherit;font-weight:600;text-decoration:underline}
   .ebtn{border:0;border-radius:11px;padding:11px;font-size:13.5px;font-weight:600;cursor:pointer;color:#fff;display:inline-flex;align-items:center;justify-content:center;gap:8px}
   .ebtn.wa{background:#25d366}
   .ebtn.em{background:#4a72d0}
@@ -593,7 +598,8 @@
           Email
         </button>
       </div>
-      <p class="modal-note">One tap sends your question straight to Ericka. She usually replies fast.</p>
+      <div class="ask-status" id="askStatus" role="status" aria-live="polite"></div>
+      <p class="modal-note">Hit Email and your question sends straight to Ericka, right from here. She usually replies fast.</p>
     </div>
   </div>
 </div>
@@ -620,10 +626,13 @@
    ERICKA'S CONTACT  (the only thing to change)
    whatsapp: full international number, digits only, no + or leading 0.
    ASSUMED Philippines (+63). If Nigeria, use "2349054305505".
+   webhook:  paste the Pipedream endpoint URL here to send Email in-page.
+             Leave it "" and the Email button just opens the mail app (old way).
    ======================================================================== */
 const ERICKA = {
   whatsapp: "639054305505",
-  email:    "erickameged.thevagroup@gmail.com"
+  email:    "erickameged.thevagroup@gmail.com",
+  webhook:  "https://eorrxio0lyhqcvk.m.pipedream.net"
 };
 const SUBJECT = "Question from the Claude Prompting Dashboard";
 
@@ -971,7 +980,7 @@ function openAsk(){
   document.getElementById('warn').style.display=none?'block':'none';
   document.getElementById('sendWa').style.display=ERICKA.whatsapp?'inline-flex':'none';
   document.getElementById('sendEm').style.display=ERICKA.email?'inline-flex':'none';
-  validate(); setTimeout(()=>document.getElementById('fname').focus(),50);
+  setStatus('','');validate(); setTimeout(()=>document.getElementById('fname').focus(),50);
 }
 function closeAsk(){document.getElementById('overlay').classList.remove('open');if(listening&&recog){recog.stop();}}
 
@@ -1007,10 +1016,28 @@ function buildMessage(){
   const name=document.getElementById('fname').value.trim(),email=document.getElementById('femail').value.trim(),q=document.getElementById('fq').value.trim();
   let b=`Question from ${name}`; if(email)b+=` (${email})`; b+=`:\n\n${q}\n\n(Sent from the Claude Prompting Dashboard)`; return b;
 }
-function send(ch){
+function setStatus(kind,html){const st=document.getElementById('askStatus');if(!st)return;st.className='ask-status '+(kind||'');st.innerHTML=html||'';st.style.display=html?'block':'none';}
+function mailtoHref(b){return `mailto:${ERICKA.email}?subject=${encodeURIComponent(SUBJECT)}&body=${encodeURIComponent(b)}`;}
+async function send(ch){
   const b=buildMessage();
-  if(ch==='wa')window.open(`https://wa.me/${ERICKA.whatsapp}?text=${encodeURIComponent(b)}`,'_blank');
-  else window.location.href=`mailto:${ERICKA.email}?subject=${encodeURIComponent(SUBJECT)}&body=${encodeURIComponent(b)}`;
+  if(ch==='wa'){window.open(`https://wa.me/${ERICKA.whatsapp}?text=${encodeURIComponent(b)}`,'_blank');return;}
+  // Email. No webhook set yet -> fall back to opening the mail app (old behavior).
+  if(!ERICKA.webhook){window.location.href=mailtoHref(b);return;}
+  const name=document.getElementById('fname').value.trim();
+  const replyTo=document.getElementById('femail').value.trim();
+  const q=document.getElementById('fq').value.trim();
+  const em=document.getElementById('sendEm'),wa=document.getElementById('sendWa');
+  em.disabled=true; if(wa)wa.disabled=true;
+  setStatus('sending','Sending your message&hellip;');
+  try{
+    const res=await fetch(ERICKA.webhook,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({name:name,replyTo:replyTo,question:q,subject:SUBJECT,message:b})});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    setStatus('ok','Sent ✓ &nbsp;Ericka has your message and will reply'+(replyTo?(' to '+replyTo):'')+'.');
+    document.getElementById('fq').value='';
+  }catch(err){
+    setStatus('err','Couldn’t send automatically. <a href="'+mailtoHref(b)+'">Tap here to send it by email instead.</a>');
+  }
+  validate();
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeAsk();closeDrawer();}});
 initTheme(); goHome(); initMic();
